@@ -135,7 +135,7 @@ If the QR code prints as garbled blocks in Windows Terminal, enable the system U
 
 ## Opus to WAV or MP3
 
-Watch recordings are Opus at 16 kHz, mono, with 16-bit little-endian PCM inside the packets.
+Watch recordings are Opus at 16 kHz, mono, with 16-bit little-endian PCM inside the packets. The file is **not an Ogg Opus file**: each packet is framed as a 4-byte big-endian payload length, a 4-byte header, then the Opus payload. `ffmpeg -i file.opus` fails on it, so decode the packets first with the scripts below.
 
 Node.js:
 
@@ -170,7 +170,7 @@ Command line:
 ffmpeg -f s16le -ar 16000 -ac 1 -i userContent.pcm userContent.wav
 ```
 
-Use ffmpeg.wasm if the conversion must happen in a browser or the Side Service.
+Use ffmpeg.wasm if the conversion must happen in a browser.
 
 ## Triage checklist
 

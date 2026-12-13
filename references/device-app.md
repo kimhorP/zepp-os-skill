@@ -394,6 +394,9 @@ recorder.stop()
 - Files land in the app's `data` directory.
 - No pause/resume documented.
 - Recorded audio: 16 kHz, mono, 16-bit little-endian PCM in Opus packets.
+- The `.opus` file is a **custom container**, not Ogg: each packet is a 4-byte big-endian payload length, a 4-byte header, then the payload. `ffmpeg -i` cannot read it directly.
+- Read the finished file with `readFileSync({ path })`, which returns an `ArrayBuffer` (API_LEVEL 2.0). Use `statSync({ path }).size` for the byte count.
+- `TransferFile` can deliver the file to the phone, but the Side Service has no fs API, so it cannot read the bytes. To upload audio, chunk the `ArrayBuffer` and send it over BLE messaging; see `recipes.md`.
 
 ## i18n
 

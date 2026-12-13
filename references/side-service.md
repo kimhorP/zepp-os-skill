@@ -45,6 +45,8 @@ Inside the Side Service these are provided by the host (no import in the docs ex
 - `image` — convert PNGs to a Device-App-displayable format
 - `transferFile` — transfer files between Side Service and Device App
 
+This list is the whole API surface. There is **no filesystem module**: the Side Service can name a `filePath` returned by `FileObject` or `downloadFile`, but cannot read, write, or upload its bytes. `fetch` request bodies are strings, not files.
+
 ## ZML (recommended)
 
 Install `@zeppos/zml` (API_LEVEL 3.0+; v0.0.28+ needs 3.6).
@@ -105,7 +107,7 @@ messaging.peerSocket.send(buf.buffer)
 
 - Payloads are `ArrayBuffer`/binary. Encode and decode JSON yourself.
 - On the Device App side, use `@zos/ble` (`send(data, size)`, `addListener`, `connectStatus`) or, preferably, the `MessageBuilder` helper. See `communication.md`.
-- No documented payload size limit, but keep messages small; BLE throughput is low. Chunk large data or use `TransferFile`.
+- No documented payload size limit, but keep messages small; BLE throughput is low. Chunk large data, and base64 binary chunks into JSON messages.
 
 ## Fetch
 
@@ -233,6 +235,20 @@ AppSideService({
 - `FileObject`: `sessionId`, `fileName`, `filePath`, `params`, `fileSize`, `readyState`, `cancel()`, `on('change'|'progress', cb)`.
 - States: `pending`, `transferring`, `transferred`, `error`, `canceled`.
 - The docs' side-service example has typos (`getOnbox`, `tranfserFile`, `getOutBox`, `file` undefined, `else (...)` instead of `else if`). Use the corrected form above.
+
+Receiving on the Side Service:
+
+```js
+const inbox = transferFile.getInbox()
+inbox.on('NEWFILE', () => {
+  const file = inbox.getNextFile()
+  if (!file) return
+  console.log(file.fileName, file.fileSize) // file.filePath is NOT readable here
+})
+```
+
+- `getInbox()` and `getNextFile()` are documented on the Side Service. The `NEWFILE` / `FILE` inbox events are documented on the Device App side; confirm the side event names on hardware.
+- **Hard limit:** the Side Service has no fs API, so a received file's bytes cannot be read, base64'd, or posted. `TransferFile` is for Side Service → Device App (images, playback), not for device → backend uploads. To upload a device file, read it on the watch and stream chunks over messaging (`communication.md`).
 
 ## Direct server calls vs backend
 

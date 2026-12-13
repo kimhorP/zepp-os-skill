@@ -16,8 +16,11 @@
 Architecture:
 
 ```
-Watch app                    Phone (Zepp app)                 Backend
-record OPUS  --TransferFile-->  Side Service  --fetch-->  ASR provider
+Watch app                     Phone (Zepp app)                  Backend
+record OPUS
+  | readFileSync, base64 chunks
+  v
+BLE messaging  ------------>  Side Service  --fetch(base64)-->  ASR provider
                                   |  ^
                     Messaging API |  | transcript
                                   v  |
@@ -26,104 +29,120 @@ record OPUS  --TransferFile-->  Side Service  --fetch-->  ASR provider
                           settingsStorage / PWA
 ```
 
+`TransferFile` is not used for the upload: it delivers the file, but the Side Service cannot read the bytes (no fs API).
+
 ### 1. Record on the watch
 
 ```js
 import { codec, create, id } from '@zos/media'
-import TransferFile from '@zos/ble/TransferFile'
+import { readFileSync, statSync } from '@zos/fs'
+import { BasePage } from '@zeppos/zml/base-page'
 
 const recorder = create(id.RECORDER)
-const transferFile = new TransferFile()
-const outbox = transferFile.getOutbox()
+const CHUNK = 3072 // bytes per message; base64 makes this ~4 KB of JSON
 
-let recording = false
+Page(
+  BasePage({
+    recording: false,
+    notePath: null,
 
-function toggleRecording() {
-  if (!recording) {
-    recorder.setFormat(codec.OPUS, { target_file: 'data://note.opus' })
-    recorder.addEventListener(recorder.event.START, (ok) => {
-      if (!ok) console.log('recorder failed to start')
-    })
-    recorder.start()
-    recording = true
-    return
-  }
+    toggleRecording() {
+      if (!this.recording) {
+        this.notePath = `data://note-${Date.now()}.opus`
+        recorder.setFormat(codec.OPUS, { target_file: this.notePath })
+        recorder.addEventListener(recorder.event.START, (ok) => {
+          if (!ok) console.log('recorder failed to start')
+        })
+        recorder.start()
+        this.recording = true
+        return
+      }
 
-  recorder.stop()
-  recording = false
-  sendToPhone('data://note.opus')
-}
+      recorder.stop()
+      this.recording = false
+      this.streamNote(this.notePath)
+    },
 
-function sendToPhone(path) {
-  const fileObject = outbox.enqueueFile(path, { kind: 'note', createdAt: Date.now() })
+    // Read the finished recording and send it to the Side Service one chunk
+    // at a time. Each request waits for the reply, which paces BLE traffic.
+    streamNote(path) {
+      const stat = statSync({ path })
+      if (!stat) return Promise.resolve()
 
-  fileObject.on('progress', (event) => {
-    console.log('sent', event.data.loadedSize, '/', event.data.fileSize)
-  })
-  fileObject.on('change', (event) => {
-    if (event.data.readyState === 'transferred') {
-      console.log('file delivered')
-    } else if (event.data.readyState === 'error') {
-      console.log('transfer failed')
+      const bytes = Buffer.from(readFileSync({ path }))
+      const total = Math.ceil(bytes.length / CHUNK)
+      const sendChunk = (seq) => {
+        if (seq >= total) {
+          return this.request({ method: 'AUDIO_DONE', params: { noteId: path, total } })
+        }
+        const data = bytes.subarray(seq * CHUNK, (seq + 1) * CHUNK).toString('base64')
+        return this
+          .request({ method: 'AUDIO_CHUNK', params: { noteId: path, seq, total, data } })
+          .then(() => sendChunk(seq + 1))
+      }
+
+      return sendChunk(0)
     }
   })
-}
+)
 ```
 
-Record to a new filename per note (`data://note-<timestamp>.opus`) so you do not overwrite an unsent file.
+Record to a new filename per note (`data://note-<timestamp>.opus`) so you do not overwrite an unsent file. Only delete it after `AUDIO_DONE` is acknowledged.
 
-### 2. Receive and transcribe on the phone
+### 2. Reassemble and transcribe on the phone
 
 ```js
 // app-side/index.js
 import { BaseSideService, settingsLib } from '@zeppos/zml/base-side'
 
+const pending = {} // noteId -> { total, chunks: Buffer[] }
+
 AppSideService(
   BaseSideService({
-    onInit() {
-      // The Side Service TransferFile inbox receives files sent by the watch.
-      // The Side Service docs only document side -> device explicitly; the
-      // receive side mirrors the Device App API (getInbox/getNextFile), but is
-      // thin in the docs, so verify the event names on real hardware.
-      const inbox = transferFile.getInbox()
-      inbox.on('NEWFILE', () => {
-        const file = inbox.getNextFile()
-        file.on('change', async (event) => {
-          if (event.data.readyState === 'transferred') {
-            await transcribe(file.filePath, file.params)
-          }
-        })
-      })
-    },
-
-    async transcribe(filePath, params) {
-      try {
-        const res = await fetch({
-          url: 'https://your-backend.example/transcribe',
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          // The backend needs the audio bytes. If your SDK exposes file reads,
-          // send base64; otherwise upload via a backend URL the side can PUT to.
-          body: JSON.stringify({ filePath, params })
-        })
-        const data = typeof res.body === 'string' ? JSON.parse(res.body) : res.body
-
-        const notes = JSON.parse(settingsLib.getItem('notes') || '[]')
-        notes.unshift({ id: params.createdAt, text: data.text, audio: filePath })
-        settingsLib.setItem('notes', JSON.stringify(notes))
-
-        this.call({ type: 'TRANSCRIPT_READY', note: notes[0] })
-      } catch (error) {
-        this.call({ type: 'TRANSCRIPT_FAILED', message: String(error) })
-      }
-    },
+    onInit() {},
 
     onRequest(req, res) {
-      if (req.method === 'GET_NOTES') {
-        res(null, { notes: JSON.parse(settingsLib.getItem('notes') || '[]') })
-      } else {
-        res('unknown method')
+      const { method, params } = req
+
+      if (method === 'AUDIO_CHUNK') {
+        const entry = pending[params.noteId] ||
+          (pending[params.noteId] = { total: params.total, chunks: [] })
+        entry.chunks[params.seq] = Buffer.from(params.data, 'base64')
+        res(null, { ok: true })
+        return
       }
+
+      if (method === 'AUDIO_DONE') {
+        const entry = pending[params.noteId]
+        delete pending[params.noteId]
+
+        if (!entry || entry.chunks.length !== entry.total) {
+          res('incomplete audio')
+          return
+        }
+
+        const audio = Buffer.concat(entry.chunks)
+        postToBackend(params.noteId, audio.toString('base64'))
+          .then(({ text }) => {
+            const notes = JSON.parse(settingsLib.getItem('notes') || '[]')
+            notes.unshift({ id: params.noteId, text })
+            settingsLib.setItem('notes', JSON.stringify(notes))
+            this.call({ type: 'TRANSCRIPT_READY', note: notes[0] })
+            res(null, { text })
+          })
+          .catch((error) => {
+            this.call({ type: 'TRANSCRIPT_FAILED', message: String(error) })
+            res(String(error))
+          })
+        return
+      }
+
+      if (method === 'GET_NOTES') {
+        res(null, { notes: JSON.parse(settingsLib.getItem('notes') || '[]') })
+        return
+      }
+
+      res('unknown method')
     },
 
     onCall() {},
@@ -131,20 +150,34 @@ AppSideService(
     onDestroy() {}
   })
 )
+
+function postToBackend(noteId, audioBase64) {
+  return fetch({
+    url: 'https://your-backend.example/transcribe',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ noteId, audioBase64 })
+  }).then((res) => {
+    const data = typeof res.body === 'string' ? JSON.parse(res.body) : res.body
+    return data
+  })
+}
 ```
 
 Practical caveats:
 
-- The Side Service **cannot read the watch's `data://` path directly**. The file must cross BLE via `TransferFile`; the received `FileObject` exposes `filePath` in the phone-side namespace.
-- If your SDK version does not expose file bytes to the Side Service, have the backend accept an upload from the phone using a short-lived URL, or base64 the file through a documented read API.
+- The Side Service **cannot read the watch's `data://` path**. `TransferFile` can deliver the file to the phone, but the side has no fs API, so the bytes stay unreadable. That is why the audio is chunked over messaging instead.
+- Base64 inflates the audio by 33%, and BLE is slow. A 60-second note is roughly 120 KB, about 160 KB encoded, about 55 chunks at 3 KB. Fine for notes, not for meetings.
 - Keep the ASR key on the backend. Do not put it in the Mini Program or Side Service bundle.
-- OPUS from the watch is 16 kHz mono, 16-bit LE PCM inside Opus packets. Many ASR providers want WAV/MP3/FLAC; convert server-side (ffmpeg) or in a Node helper (`opusscript` + `wav`). The docs' conversion note: https://docs.zepp.com/docs/guides/faq/opus-to-mp3/
+- The watch's `.opus` file is a **custom container**, not Ogg: a 4-byte big-endian payload length, a 4-byte header, then the Opus payload. `ffmpeg -i` cannot read it directly. Decode to PCM first with `opus_demo` or `opusscript`, then encode WAV/MP3. Conversion recipe: https://docs.zepp.com/docs/guides/faq/opus-to-mp3/
 - Command-line conversion:
   ```bash
   ./opus_demo -d 16000 1 userContent.opus userContent.pcm
   ffmpeg -f s16le -ar 16000 -ac 1 -i userContent.pcm userContent.wav
   ```
-- For long recordings, send the file, not the bytes through messaging.
+- Many ASR providers accept WAV/MP3/FLAC but not raw Opus packets; convert server-side.
+- System Voice Memos recordings belong to the Zepp app and are not exposed to Mini Programs.
+- If the phone disconnects mid-upload, keep the recording on the watch and retry when `@zos/ble.connectStatus()` is true. Do not delete the file until `AUDIO_DONE` succeeds.
 
 ### 3. Show the transcript on the watch
 

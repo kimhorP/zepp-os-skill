@@ -23,6 +23,7 @@ A Mini Program can have three runtime pieces:
 - The Settings App is a **fixed component tree, not a webview**. No DOM, no camera, no photo library, no file picker, no clipboard API, and no `fetch`. Any photo or QR import must be a text paste, an account-based generation, or a hosted page opened with `Link`.
 - BLE payloads are **binary only**. Use `@zeppos/zml` (recommended) or the `MessageBuilder` helper from the ToDoList sample instead of hand-rolling buffers.
 - The watch never makes HTTP requests. Anything needing a server (API keys, ASR, uploads) lives behind the Side Service or a backend.
+- The Side Service has **no filesystem API**. It can receive a file with `TransferFile`, but it cannot open the received `filePath`. To send file bytes to a backend, read and chunk the file on the watch and send it over BLE messaging.
 
 ## API_LEVEL, not device models
 
@@ -266,7 +267,7 @@ Key points:
 - `this.call(data)` sends a one-way message to the page; the page implements `onCall(data)`.
 - `fetch` supports two forms: `fetch(url)` (GET) and `fetch({ url, method, headers, body })`. Only those four options are documented.
 - **`res.body` is a string of JSON on some models.** Always guard with `typeof res.body === 'string' ? JSON.parse(res.body) : res.body`.
-- Side Service host globals include `fetch`, `settings`, `messaging`, `Buffer`, and `console`. `Buffer` is a polyfill; use it for binary payloads.
+- Side Service host globals include `fetch`, `settings`, `messaging`, `Buffer`, `console`, `network.downloader`, `image`, and `transferFile`. There is no `fs` module, so a `filePath` cannot be read. `Buffer` is a polyfill; it supports base64.
 - No HTTP on the watch means the phone must be connected by Bluetooth for any network operation.
 
 Raw messaging, `settingsStorage`, file transfer, and download APIs: `references/side-service.md`.
@@ -362,8 +363,10 @@ recorder.stop()
 ```
 
 - Only Opus is supported; recordings land in the app's `data://` directory.
-- Opus output is 16 kHz, mono, 16-bit little-endian PCM inside Opus packets.
-- To move the file to the phone, use `TransferFile` from the Device App (`@zos/ble/TransferFile`, API_LEVEL 3.0) and receive it in the Side Service. See `references/recipes.md` for the full record → transfer → transcribe flow, including conversion notes.
+- Opus output is 16 kHz, mono, 16-bit little-endian PCM inside Opus packets, wrapped in a **custom container**: each packet is a 4-byte big-endian length, a 4-byte header, then the payload. It is not Ogg, and `ffmpeg -i` cannot read it directly.
+- `TransferFile` (`@zos/ble/TransferFile`, API_LEVEL 3.0) delivers the file to the Side Service, but the side has no fs API, so the received bytes cannot be read or uploaded.
+- For transcription, read the file on the watch (`readFileSync`), chunk it, and send base64 chunks over BLE messaging. See `references/recipes.md` for the full record → upload → transcribe flow.
+- The system Voice Memos app is not accessible to Mini Programs; there is no API to list or read its recordings.
 
 ## Debug and deploy checklist
 
@@ -393,6 +396,8 @@ Full checklist, asset rules, and unknowns: `references/distribution.md`.
 ## Common pitfalls
 
 - **Do not put secrets on the watch or in the Side Service bundle.** Proxy through your backend.
+- **Do not plan to read a transferred file in the Side Service.** It has no filesystem API, so `FileObject.filePath` is a dead end for uploads.
+- **Do not feed a watch `.opus` file straight to ffmpeg.** The container is custom; decode the packets first with `opus_demo` or `opusscript`. See `references/troubleshooting.md`.
 - **Do not use Node or browser APIs** in the Mini Program; only ES2015 syntax and Zepp OS APIs. npm packages must be Zepp OS-compatible (`"zeppos": true`).
 - **Do not assume `res.body` is an object.** Normalize it.
 - **Do not send JS objects over raw BLE.** Encode/JSON and convert to `ArrayBuffer`.

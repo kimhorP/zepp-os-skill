@@ -16,7 +16,7 @@ The goal is a skill that helps Claude write code that actually runs on a Zepp OS
 - **Communication** — request/response vs one-way messages, ZML `BasePage`/`BaseSideService`, MessageBuilder, binary/JSON handling.
 - **Settings App** — component props, renderer behavior, card layouts, phone-to-watch configuration.
 - **Extensions** — SecondaryWidget, Shortcut Cards, Custom Keyboard Widget, Workout Extension.
-- **Recipes** — a complete record → transfer → transcribe flow, permissions, cross-page data, grouped widgets, debugging, deployment.
+- **Recipes** — a complete record → chunked upload → transcribe flow, permissions, cross-page data, grouped widgets, debugging, deployment.
 - **Troubleshooting** — build-stage errors, qjsc/ZML compatibility, preview/install problems, simulator fixes, logs, Opus conversion.
 - **Watchfaces** — manifest, `hmUI` drawing, sensor/time sources, submission.
 
@@ -74,6 +74,7 @@ zepp-os/
 - Based on the **v3+ docs** (API_LEVEL 2.0–5.0). Older v1/v2 APIs are out of scope unless noted.
 - Recommends **ZML** (`@zeppos/zml`) for messaging because it is what the current official samples use; raw BLE and MessageBuilder are documented as fallbacks. ZML 0.0.50 does not compile on zeus-cli 1.10.3, so the troubleshooting reference pins 0.0.43 for that toolchain.
 - Records known documentation inconsistencies (stale `designWidth` vs `dw`, broken TransferFile samples, `res.body` being a string on some models, the `event:os.helath` typo) and corrected 2.0 APIs (`showToast` takes `content`, `queryPermission` returns an array, `createModal` uses `autoHide` and a `{ type }` click object).
+- Two audio constraints worth knowing before designing a voice-note app: the Side Service has no filesystem API, so a file received with `TransferFile` cannot be read or uploaded; and the watch's `.opus` file uses a custom packet container that `ffmpeg` cannot open directly.
 - Code samples are illustrative. Verify API_LEVEL and real-device behavior against your SDK and hardware.
 
 ## Contributing

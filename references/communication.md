@@ -231,14 +231,17 @@ messaging.peerSocket.send(out)
 
 Useful helpers: `@zos/utils` `stringToBuffer`, `bufferToString`, `bufferToValue`, `valueToBuffer`; `Buffer` polyfill in the Side Service.
 
-## Files instead of messages
+## Files, messages, and the Side Service read limit
 
-Do not shove audio through BLE messages. Use `TransferFile`:
+`TransferFile` is the right tool when the **receiver can use the file**: Side Service → Device App for images or audio playback. It is not a way to upload a device file, because the Side Service has no filesystem API and cannot open the `filePath` on a received `FileObject`.
 
-- Device App (`@zos/ble/TransferFile`, API_LEVEL 3.0) `getOutbox().enqueueFile('data://note.opus', params)`.
-- Side Service `getInbox()` receives `NEWFILE` / `FILE` events and `getNextFile()`.
-- Progress via `fileObject.on('progress', ...)`, state via `on('change', ...)`.
-- Side Service → Device App uses `transferFile.getOutbox().enqueueFile(...)` on the side.
+For a device file that must reach a backend (voice note, export), read it on the watch and send chunks:
+
+- `readFileSync({ path })` returns an `ArrayBuffer` (API_LEVEL 2.0).
+- Base64-encode each 2 to 4 KB chunk with the watch's global `Buffer` and send it as JSON over ZML `request`. The reply gives backpressure. Base64 costs 33% overhead.
+- On the side, decode with `Buffer.from(chunk, 'base64')`, join with `Buffer.concat`, then POST. `fetch` bodies must be strings.
+- Send sequentially; BLE throughput is low and bursts can be dropped.
+- Keep `TransferFile` for the opposite direction, or for delivering a file the watch can play.
 
 Full flow in `recipes.md`.
 
