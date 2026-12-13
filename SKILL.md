@@ -1,6 +1,6 @@
 ---
 name: zepp-os
-description: Build and debug Zepp OS Mini Programs and watchfaces for Amazfit watches — Zeus CLI projects, app.json targets and permissions, @zos device APIs, pages and widgets, side service fetch/messaging, and BLE file transfer. Use when creating or modifying a Zepp OS app, adding watch UI, wiring watch-to-phone communication, recording audio, or troubleshooting API_LEVEL, target, or device compatibility issues.
+description: Build, debug, and publish Zepp OS Mini Programs and watchfaces for Amazfit watches: Zeus CLI projects, app.json targets and permissions, @zos device APIs, pages and widgets, Settings App phone UI, side service fetch/messaging, BLE file transfer, and App Marketplace submission. Use when creating or modifying a Zepp OS app, adding watch UI or phone-side settings, wiring watch-to-phone communication, recording audio, publishing to the Zepp store, or troubleshooting API_LEVEL, target, or device compatibility issues.
 ---
 
 # Zepp OS app development
@@ -20,6 +20,7 @@ A Mini Program can have three runtime pieces:
 | **Settings App** | inside the Zepp phone app | yes | no | `setting/index.js` |
 
 - The Device App and Settings App **cannot talk to each other directly**. Both talk to the Side Service: Device App over BLE, Settings App through `settingsStorage`.
+- The Settings App is a **fixed component tree, not a webview**. No DOM, no camera, no photo library, no file picker, no clipboard API, and no `fetch`. Any photo or QR import must be a text paste, an account-based generation, or a hosted page opened with `Link`.
 - BLE payloads are **binary only**. Use `@zeppos/zml` (recommended) or the `MessageBuilder` helper from the ToDoList sample instead of hand-rolling buffers.
 - The watch never makes HTTP requests. Anything needing a server (API keys, ASR, uploads) lives behind the Side Service or a backend.
 
@@ -62,6 +63,23 @@ zeus status                # login/simulator state
 ```
 
 Install on a watch: Zepp app → Profile → Bound Devices → Developer Mode → scan the `zeus preview` QR code. Device logs appear in the Zepp app's developer mode; simulator logs appear in its Console panel.
+
+## Simulator
+
+`zeus dev` connects to the **Zepp OS Simulator**, which is a separate desktop app, not part of the CLI.
+
+- Download it from https://docs.zepp.com/docs/guides/tools/simulator/download/. Linux builds are `.deb` (amd64 and arm64), macOS `.dmg`, Windows `.exe`.
+- On Linux (Ubuntu 20.04+ or Debian 11+), install the `.deb` with administrator rights. It installs to `/opt/simulator`. Run the firmware setup once, then start the app:
+  ```bash
+  sudo /opt/simulator/resources/firmware/setup_for_linux.sh
+  /opt/simulator/simulator
+  ```
+  The setup script configures the tun/tap virtual network card and needs root.
+- In the simulator, open **Device Simulator**, download the device model you need (for example Bip 6, 390 × 450), select it, and open the device window.
+- From the project root, run `zeus dev`. It prompts for the simulator host (default `127.0.0.1`) and connects, rebuilding on save.
+- `zeus status` shows login, simulator connection, host, and port.
+- On Ubuntu 24.04 the `.deb` declares `libgtk-3-0` and `libatspi2.0-0`, while the installed packages are `libgtk-3-0t64` and `libatspi2.0-0t64`. Those provide the old names, so `sudo apt install ./simulator_*.deb` normally resolves them.
+- Simulator logs are in the simulator's Console panel; real-watch logs are in the Zepp app's Developer Mode.
 
 Templates can be JavaScript or TypeScript. For TypeScript `@zos/*` typings, add `@zeppos/device-types` as a dev dependency (the official samples do).
 
@@ -235,6 +253,43 @@ Key points:
 
 Raw messaging, `settingsStorage`, file transfer, and download APIs: `references/side-service.md`.
 
+## Settings App (phone-side UI)
+
+The Settings App is the only custom phone UI a Mini Program gets. It runs inside the Zepp app, not as a separate companion app, and it is a component tree rather than a webview.
+
+```js
+AppSettingsPage({
+  build(props) {
+    const codes = JSON.parse(props.settingsStorage.getItem('codes') || '[]')
+
+    return Section({}, [
+      TextInput({ label: 'Label', settingsKey: 'draftLabel' }),
+      TextInput({ label: 'Payload', settingsKey: 'draftPayload', multiline: true, rows: 4 }),
+      Button({
+        label: 'Add code',
+        onClick: () => {
+          const label = props.settingsStorage.getItem('draftLabel')
+          const payload = props.settingsStorage.getItem('draftPayload')
+          if (!label || !payload) return
+          codes.push({ label, payload })
+          props.settingsStorage.setItem('codes', JSON.stringify(codes))
+        }
+      })
+    ])
+  }
+})
+```
+
+Key points:
+
+- `build(props)` is the only lifecycle. `props.settingsStorage` is the same store the Side Service sees, and `build` re-runs whenever that store changes.
+- Components are render functions: `Text`, `TextInput`, `Button`, `Toggle`, `Select`, `Slider`, `Image`, `TextImageRow`, `Link`, `Section`, `View`, `Toast`, `Auth`. Styles use camelCase CSS properties.
+- **No camera, photo library, file picker, clipboard API, DOM, or `fetch`.** `Image` displays a URL or base64 string but cannot open a picker. `Link` opens an external URL in the browser.
+- A photo or QR import flow therefore cannot live inside the app. Use a pasted `TextInput`, generate the value from structured fields, or open a hosted helper page with `Link`.
+- Phone configuration pattern: Settings App writes JSON to `settingsStorage`, the Side Service pushes it over BLE, the Device App caches it locally and reads the cache on launch.
+
+Full component list, limits, and the phone-to-watch pattern: `references/settings-app.md`.
+
 ## Watch ↔ phone communication
 
 Use ZML on both sides when possible:
@@ -300,6 +355,23 @@ recorder.stop()
 4. If an API throws "authorization not obtained", add the permission code named in the error to `app.json.permissions`.
 5. BLE calls fail when the phone disconnects, the side service is not installed, or iOS suspends the app in the background. Design an offline queue.
 
+## Publish to the App Marketplace
+
+`zeus preview` is testing, not publishing. Developer Mode installs require each tester to enable Developer Mode and scan a QR. Public distribution goes through the console.
+
+1. Create the app at https://console.zepp.com and copy the assigned `appId`.
+2. Set `app.appId` and `app.vender` in `app.json`. The scaffold values `20001` and `zepp` are placeholders.
+3. `zeus build` produces the ZAB in `dist/`. `version.code` must increase on every release.
+4. Fill the listing: country/region, category, package, supported devices (auto-detected), version (auto-detected), language, icon (240x240 transparent PNG), three or more screenshots (360x360 transparent PNG), privacy statement, calling permissions, and an SDK declaration if any.
+5. Submit for approval. Review is typically 1 to 5 working days. Rejections are fixed with Edit and resubmitted. Updates use Version Upgrade.
+
+- The privacy statement must fully describe collection, use, and sharing. A local-only app should say it collects nothing.
+- Review readiness: the app must be usable without a private account or real customer data. Ship demo data so a reviewer can exercise the main flow, and avoid trademark logos and "official" claims.
+- No developer fee or paid-app mechanism is documented. Treat the store as free apps unless the console says otherwise.
+- Watchfaces use the same console with a separate submission page.
+
+Full checklist, asset rules, and unknowns: `references/distribution.md`.
+
 ## Common pitfalls
 
 - **Do not put secrets on the watch or in the Side Service bundle.** Proxy through your backend.
@@ -310,6 +382,16 @@ recorder.stop()
 - **Do not expect the page to survive navigation.** `push` destroys the previous page.
 - **Do not hardcode screen coordinates** for one watch; use `px()`, per-shape layouts, and `getDeviceInfo()`.
 - **App Service limits:** single execution ≤ 600 ms, no `setTimeout`/`@zos/ui`/high-power sensors there, one continuous service at a time.
+- **Do not design a camera or photo-upload flow inside the Mini Program.** The Settings App has no camera, photo library, or file picker, and the Side Service cannot read either. Use text paste, generation from structured input, or a hosted page opened with `Link`.
+- **Do not expect a separate companion phone app.** The phone side is the Settings App inside the Zepp app, with a fixed component set.
+- **Do not ship scaffold IDs.** `appId` must match the console app, and `vender` is the developer name, not `zepp`.
+- **The app icon can live in the shape asset folder.** Zeus 1.9.3 resolves `app.icon` under `assets/<target>.<st>/icon.png` (for example `assets/default.s/icon.png`), not the project root. A missing shape-folder icon fails the build with "The icon in app.json is empty or the image does not exist". Keep the source icon at the root and have the asset script copy it into the shape folder.
+- **`zeus build` embeds intermediate products.** The `.zab` can be about 9 MB because of `.ip-package`. Run `zeus prune --ip` for a device-specific package, which is usually around 1 MB.
+- **Do not rely on `this.state` set in `onInit` surviving into `build()`.** Some firmware calls `build()` with the page's initial state still `null`, which shows "cannot read property ... of null" or a black screen. Rebuild or re-read the state at the top of `build()` if it is `null`.
+- **Keep widget options native-friendly.** Round `px()` values to integers, do not pass `undefined` handlers (`click_down`, `move`, `click_up`), and avoid empty text or zero `char_space` until tested. The native bridge can reject the whole page.
+- **Image `src` is relative to the flattened asset root.** `assets/default.s/khmer/bg.png` is referenced as `src: 'khmer/bg.png'`, not `assets/khmer/bg.png`.
+- **Page errors are silent.** Wrap `build()` in `try/catch` while developing and draw a full-screen `FILL_RECT` plus a `TEXT` with `e.message` and a stage label. A black screen otherwise gives no clue.
+- **Complex scripts need images.** The text widget does not shape Khmer, Devanagari, Arabic, or similar scripts. Pre-render fixed strings at build time and compose images; keep Latin and digits as live text.
 
 ## Watchfaces
 
@@ -325,7 +407,11 @@ Read only what the task needs:
 | `references/device-app.md` | Lifecycle, widgets, events, router, flex layout, screen adaptation, storage, fs, timers, sensors, app services, system events, recorder |
 | `references/side-service.md` | ZML vs raw messaging, `fetch`, `settingsStorage`, `TransferFile`, `downloadFile`, `imageConvert` |
 | `references/communication.md` | Device↔side message patterns, MessageBuilder, binary/JSON handling, connection lifecycle |
-| `references/recipes.md` | End-to-end voice-note flow, permissions, debugging, deployment, known doc inconsistencies |
+| `references/recipes.md` | End-to-end voice-note flow, phone-side input without a camera, permissions, debugging, deployment, known doc inconsistencies |
+| `references/settings-app.md` | Settings App registration, components, capabilities and limits, phone-to-watch configuration pattern |
+| `references/distribution.md` | ZAB packaging, console listing fields and assets, review, Developer Mode vs public install, watchface submission |
 | `references/watchfaces.md` | Watchface app.json, drawing with `hmUI`, sensor/time data sources, build/submit |
 
 Docs index for anything not covered: https://docs.zepp.com/docs/intro/
+
+The docs site is thin in places and hides pages in its navigation. The source is https://github.com/zepp-health/zeppos-docs. List every page with `gh api repos/zepp-health/zeppos-docs/git/trees/main?recursive=1 --jq '.tree[].path'`, then fetch one with `gh api repos/zepp-health/zeppos-docs/contents/<path> --jq '.content' | base64 -d`. Settings App pages live under `docs/guides/framework/app-settings/` and `docs/reference/app-settings-api/`; publishing lives under `docs/distribute/`.

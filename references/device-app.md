@@ -57,6 +57,27 @@ Because the previous page is destroyed, persist state (LocalStorage/file) before
 
 SecondaryWidget and Shortcut Cards extend this lifecycle with `onResume` / `onPause`.
 
+### State at build time
+
+`this.state` is ordinary page state, but it is not guaranteed to be set when `build()` runs on every firmware. A page whose `onInit` assigns `this.state` can still enter `build()` with the initial `null`, producing "cannot read property ... of null" or a black screen.
+
+Guard at the top of `build()`:
+
+```js
+build() {
+  if (!this.state) {
+    this.state = makeState(readParamsFromGlobalDataOrToday())
+  }
+  // create widgets
+}
+```
+
+While developing, wrap the widget creation in `try/catch` and draw a full-screen `FILL_RECT` plus a `TEXT` containing `e.message` and a stage label. The watch otherwise shows only a black page.
+
+Widget options are passed through a native bridge. Use integers (round the result of `px()`), omit undefined event handlers such as `click_down`, `move`, and `click_up`, and avoid empty text or zero `char_space` until tested. A rejected option can abort the whole page build.
+
+Image `src` paths are relative to the flattened asset root. A file at `assets/default.s/khmer/bg.png` is referenced as `src: 'khmer/bg.png'`.
+
 ## Router
 
 ```js

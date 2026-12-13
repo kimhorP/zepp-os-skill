@@ -155,6 +155,7 @@ settings.settingsStorage.addListener('change', async ({ key, newValue, oldValue 
 - Values are strings in the documented signatures. Store JSON with `JSON.stringify` / parse on read.
 - `addListener('change', ...)` is for the Side Service only; the Settings App re-renders automatically when storage changes.
 - Settings App writes → Side Service listener fires; Side Service writes → Settings App `build` re-runs and Device App can be notified via `this.call`.
+- The Settings App reads the same store through `props.settingsStorage`. See `settings-app.md` for its components and limits: no camera, photo library, file picker, clipboard API, or network.
 
 ## Download files
 

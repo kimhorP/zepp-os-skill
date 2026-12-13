@@ -201,6 +201,19 @@ if (!queryPermission({ permissions: ['device:os.bg_service'] })) {
 
 `requestPermission` return codes: `0` user interaction started (result in callback), `1` cannot request, `2` already granted.
 
+## Phone-side input without a camera
+
+The Settings App has no camera, photo library, or file picker, and the Side Service cannot read either. Do not design an "upload a photo" flow inside the Mini Program.
+
+Options, in order of complexity:
+
+1. **Paste into a `TextInput`.** The user gets the value from the phone's scanner, another app, or a hosted page, then pastes it. Smallest build, weakest UX.
+2. **Generate from structured input.** Collect the fields with `TextInput` and `Select`, build the value locally on the phone, then sync it. Best UX when the value is derivable, for example an EMVCo or KHQR payload from an account ID plus a CRC16.
+3. **Hosted helper page via `Link`.** A static page (GitHub Pages works) opens the camera with `<input type="file" accept="image/*" capture="environment">`, decodes locally with jsQR, and gives the user a copy button. Nothing is uploaded, so the privacy story stays simple.
+4. **Backend pairing.** Only if the app already needs a server: post the value with a pairing code, fetch it from the Side Service, push it to the watch. Adds accounts, state, and payloads leaving the phone.
+
+Phone-to-watch pattern: write JSON to `settingsStorage`, push from the Side Service over BLE, cache it on the watch. See `settings-app.md`.
+
 ## Debugging
 
 - Device App: `import { log as Logger } from '@zos/utils'`; `const logger = Logger.getLogger('name')`; `logger.log/debug/error`. Filter by level in the simulator Console.
@@ -219,6 +232,8 @@ zeus preview   # QR install for testing
 ```
 
 Submission and marketplace distribution go through the Zepp developer console: https://console.zepp.com/ (see https://docs.zepp.com/docs/distribute/). Keep `version.code` increasing for every release.
+
+`zeus preview` is testing only. Public distribution needs a console app, a matching `appId`, listing assets, and review. See `distribution.md` for the full checklist.
 
 ## Known documentation inconsistencies
 
