@@ -139,6 +139,11 @@ Practical caveats:
 - If your SDK version does not expose file bytes to the Side Service, have the backend accept an upload from the phone using a short-lived URL, or base64 the file through a documented read API.
 - Keep the ASR key on the backend. Do not put it in the Mini Program or Side Service bundle.
 - OPUS from the watch is 16 kHz mono, 16-bit LE PCM inside Opus packets. Many ASR providers want WAV/MP3/FLAC; convert server-side (ffmpeg) or in a Node helper (`opusscript` + `wav`). The docs' conversion note: https://docs.zepp.com/docs/guides/faq/opus-to-mp3/
+- Command-line conversion:
+  ```bash
+  ./opus_demo -d 16000 1 userContent.opus userContent.pcm
+  ffmpeg -f s16le -ar 16000 -ac 1 -i userContent.pcm userContent.wav
+  ```
 - For long recordings, send the file, not the bytes through messaging.
 
 ### 3. Show the transcript on the watch
@@ -146,6 +151,7 @@ Practical caveats:
 ```js
 import { BasePage } from '@zeppos/zml/base-page'
 import * as hmUI from '@zos/ui'
+import { showToast } from '@zos/interaction'
 import { px } from '@zos/utils'
 
 Page(
@@ -164,7 +170,7 @@ Page(
         this.textWidget.setProperty(hmUI.prop.MORE, { text: data.note.text })
       }
       if (data.type === 'TRANSCRIPT_FAILED') {
-        hmUI.showToast({ text: 'Transcription failed' })
+        showToast({ content: 'Transcription failed' })
       }
     },
     onRequest(req, res) { res(null, { ok: true }) }
@@ -191,7 +197,8 @@ Dynamic grant for special permissions:
 ```js
 import { queryPermission, requestPermission } from '@zos/app'
 
-if (!queryPermission({ permissions: ['device:os.bg_service'] })) {
+const status = queryPermission({ permissions: ['device:os.bg_service'] })
+if (status[0] !== 2) {
   requestPermission({
     permissions: ['device:os.bg_service'],
     callback: (result) => console.log(result)
@@ -199,7 +206,7 @@ if (!queryPermission({ permissions: ['device:os.bg_service'] })) {
 }
 ```
 
-`requestPermission` return codes: `0` user interaction started (result in callback), `1` cannot request, `2` already granted.
+`queryPermission` returns an array of numbers, one per requested permission: `0` not authorized, `1` unknown, `2` authorized. It is not a boolean. `requestPermission` returns `0` user interaction started (result in callback), `1` cannot request, `2` already granted.
 
 ## Phone-side input without a camera
 
@@ -214,6 +221,42 @@ Options, in order of complexity:
 
 Phone-to-watch pattern: write JSON to `settingsStorage`, push from the Side Service over BLE, cache it on the watch. See `settings-app.md`.
 
+## Cross-page communication
+
+- **Forward parameters:** `push({ url, params })`, then read `params` in `onInit(params)`. If it arrives as a string, `JSON.parse` it.
+- **Backward data:** the global app object, `getApp()._options.globalData`, or `SessionStorage` from `@zos/storage`. `back()` does not accept parameters.
+- **Persistent data:** `LocalStorage`, read at the start of `build`.
+- Pages are destroyed on navigation. Persist or hand off the data before `push` / `replace`.
+
+```js
+import { sessionStorage } from '@zos/storage'
+
+sessionStorage.setItem('selectedCode', index)
+// next page
+const index = sessionStorage.getItem('selectedCode')
+```
+
+## Grouped widgets
+
+`GROUP` gives a set of widgets one coordinate space and one event target. `group.createWidget(...)` uses coordinates relative to the group origin. Click events on the group cover the full group rectangle, which is a good way to enlarge a small target.
+
+```js
+import { createWidget, widget, event } from '@zos/ui'
+
+const group = createWidget(widget.GROUP, { x: 16, y: 100, w: 358, h: 64 })
+group.createWidget(widget.IMG, { x: 8, y: 8, w: 48, h: 48, src: 'icon.png' })
+group.createWidget(widget.TEXT, { x: 64, y: 16, w: 270, h: 32, text: 'Open', text_size: 24, color: 0xffffff })
+group.addEventListener(event.CLICK_DOWN, () => openPage())
+```
+
+## BLE central (watch as master)
+
+API_LEVEL 3.0+ lets the watch connect to peripherals such as sensors and cameras. The flow is `mstStartScan` -> `mstConnect` -> `mstBuildProfile` -> `mstReadCharacteristic` / `mstWriteCharacteristic` -> `mstDisconnect` / `mstDestroyProfileInstance`. The peripheral's GATT profile must come from its vendor. `easy-ble` is an official community wrapper for the raw profile objects.
+
+## Extension app types
+
+Widgets, shortcut cards, custom keyboards, and Workout Extensions use different constructors and `app.json` blocks. See `extensions.md`.
+
 ## Debugging
 
 - Device App: `import { log as Logger } from '@zos/utils'`; `const logger = Logger.getLogger('name')`; `logger.log/debug/error`. Filter by level in the simulator Console.
@@ -223,6 +266,7 @@ Phone-to-watch pattern: write JSON to `settingsStorage`, push from the Side Serv
 - `zeus status` shows login and simulator connection state.
 - Real-device logs are viewed through Zepp app developer mode (see the Zepp App tools guide).
 - Breakpoint debugging is not supported; logging is the primary tool.
+- Build-stage errors (`[ROLLUP]`, `[QJSC]`) are covered in `troubleshooting.md`. The QJSC stage is where module syntax that the watch runtime cannot parse shows up.
 
 ## Build and distribute
 

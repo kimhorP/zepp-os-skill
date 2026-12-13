@@ -63,7 +63,9 @@ Source: https://docs.zepp.com/docs/reference/app-json/
 }
 ```
 
-API_LEVEL compares numerically by part: `3.1 > 3.0 > 2.98 > 2.1 > 2.0`. Target API_LEVEL, not firmware version or watch model.
+API_LEVEL compares numerically by part: `3.1 > 3.0 > 2.98 > 2.1 > 2.0`. Target API_LEVEL, not firmware version or watch model. `minVersion` is the install floor; `compatible` and `target` are build metadata. See `api-levels-and-devices.md`.
+
+`runtime.type` is normally omitted. The Zeus build rewrites it to the compiled form (`js`, `c`, or `bin`) after QJSC runs.
 
 ## `permissions`
 
@@ -78,7 +80,13 @@ API_LEVEL compares numerically by part: `3.1 > 3.0 > 2.98 > 2.1 > 2.0`. Target A
   - `device:os.local_storage` — `LocalStorage`, `ShareLocalStorage`
   - `device:os.bg_service` — continuous background App Service
   - `data:user.info` — `getProfile()`
+  - `data:user.hd.step` — `Step` sensor
+  - `data:user.hd.heart_rate` — `HeartRate` sensor
+  - `device:os.accelerometer` — `Accelerometer`
+  - `device:os.geolocation` — `Geolocation`
   - `event:os.weather.sun_rise` (and other system events) — receiving that System Event
+
+`queryPermission` returns an array, not a boolean: `0` not authorized, `1` unknown, `2` authorized. Check `status[0] === 2` before calling a protected API.
 
 ## `targets`
 
@@ -99,6 +107,8 @@ Each key is a build target and **must match the `assets/<key>.<st>/` directory n
 | `st` | string | Screen shape: `r` round, `s` square, `b` band. |
 | `sr` | string | Width qualifier, e.g. `w320`, `w432`. |
 | `dw` | number | Per-platform design width; used in current samples, e.g. `390`. |
+
+Use either the v2 `deviceSource` model or the v3 `st` / `sr` / `dw` model. Do not mix them in one target. A v2 numeric ID only matches one model; a v3 screen qualifier matches every device with that shape and width. Check the device table before converting.
 
 ```json
 {
@@ -142,6 +152,7 @@ The app.json reference lists `designWidth` at target level, while current v3 sam
 | `watchface` | object | when `appType` is `watchface` | Watchface config. |
 | `shortcut` | object | no | Jump-to-app descriptor; mutually exclusive with `page`. |
 | `watch-widget` | object | no | Watchface components. |
+| `data-widget` | object | no | Custom keyboard (v4.2) or Workout Extension (v3.6). |
 
 ### `page`
 
@@ -209,6 +220,93 @@ Both paths omit the `.js` extension.
   }
 }
 ```
+
+Widget entry fields:
+
+| Field | Notes |
+|---|---|
+| `path` | Entry file, without `.js`. |
+| `icon` | Icon shown in the system picker. |
+| `preview` | Preview image for SecondaryWidget. |
+| `name` | Internal name; the display name comes from `appName` / i18n. |
+| `runtime.type` | Use `"js"` for normal widgets. |
+
+A project can have up to five Widget and Shortcut Card entries in total. Widget code uses `SecondaryWidget` or `AppWidget` instead of `Page`. See `extensions.md`.
+
+### `shortcut`
+
+`shortcut` is mutually exclusive with `page`. Use it for a package that only provides a jump target, not a normal page tree.
+
+```json
+{
+  "shortcut": {
+    "scheme": "dapp",
+    "appLangType": 0,
+    "appId": 1000089,
+    "path": "page/home/index.page",
+    "params": "from=shortcut"
+  }
+}
+```
+
+- `appLangType`: `0` JS Mini Program, `1` native app.
+- `appId` is required when `appLangType` is `0`.
+
+### `data-widget`
+
+`data-widget` registers a Custom Keyboard Widget (API_LEVEL 4.2) or a Workout Extension (API_LEVEL 3.6+).
+
+Custom keyboard:
+
+```json
+{
+  "module": {
+    "data-widget": {
+      "widgets": [
+        {
+          "name": "English",
+          "path": "data-widget/index",
+          "icon": "icon.png",
+          "runtime": {
+            "ability": [
+              { "name": "en-US", "type": 2, "subType": [] }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+Workout Extension:
+
+```json
+{
+  "module": {
+    "data-widget": {
+      "widgets": [
+        {
+          "path": "pages/plugin1",
+          "name": "my-workout",
+          "icon": "icon.png",
+          "runtime": {
+            "ability": [
+              { "type": 1, "subType": [] }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+- `type: 2` is a custom keyboard; `name` is the language tag.
+- `type: 1` is a Workout Extension; `subType` is an array of sport types, and `[]` means all sports.
+- Both currently allow one widget per host app.
+- Set `minVersion` to `4.2` for a keyboard and `3.6` for a workout extension.
+- See `extensions.md` for constructors, lifecycles, and constraints.
 
 ## `i18n` and `defaultLanguage`
 

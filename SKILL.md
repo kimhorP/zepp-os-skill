@@ -1,6 +1,6 @@
 ---
 name: zepp-os
-description: Build, debug, and publish Zepp OS Mini Programs and watchfaces for Amazfit watches: Zeus CLI projects, app.json targets and permissions, @zos device APIs, pages and widgets, Settings App phone UI, side service fetch/messaging, BLE file transfer, and App Marketplace submission. Use when creating or modifying a Zepp OS app, adding watch UI or phone-side settings, wiring watch-to-phone communication, recording audio, publishing to the Zepp store, or troubleshooting API_LEVEL, target, or device compatibility issues.
+description: Build, debug, and publish Zepp OS Mini Programs and watchfaces for Amazfit watches: Zeus CLI projects, app.json targets and permissions, @zos device APIs, pages and widgets, Settings App phone UI, side service fetch/messaging, BLE file transfer, widgets and shortcut cards, custom keyboards, workout extensions, and App Marketplace submission. Use when creating or modifying a Zepp OS app, adding watch UI or phone-side settings, wiring watch-to-phone communication, recording audio, publishing to the Zepp store, or troubleshooting API_LEVEL, target, device compatibility, build, or qjsc errors.
 ---
 
 # Zepp OS app development
@@ -36,14 +36,19 @@ A build installs only on firmware whose API_LEVEL is ≥ `minVersion`. Feature f
 
 | Feature | API_LEVEL |
 |---|---|
-| `createWidget`, app/page lifecycle, router, `@zos/ble` | 2.0 |
-| `LocalStorage`, `Recorder` (`@zos/media`), `TransferFile`, `requestPermission` | 3.0 |
-| `@zeppos/zml` | 3.0 (v0.0.28 needs 3.6) |
-| Flex layout (`VIRTUAL_CONTAINER`), `createSysTimer` | 4.0 |
-| API_LEVEL 4.2 devices (Bip 6, Active 2, Balance 2) | 4.2 |
-| API_LEVEL 4.4 devices (Balance 3, Bip Max) | 4.4 |
+| `createWidget`, app/page lifecycle, router, `@zos/ble`, `showToast`, `createModal` | 2.0 |
+| `LocalStorage`, `Recorder` (`@zos/media`), `TransferFile`, `requestPermission`, App Service, System Events | 3.0 |
+| Workout Extension, extended `createModal`, `scrollTo` animation, widget animation callbacks | 3.5 |
+| `@zeppos/zml` | 3.0 (v0.0.28+ needs 3.6) |
+| Flex layout (`VIRTUAL_CONTAINER`), widget getters/setters, `SYSTEM_KEYBOARD`, `createSysTimer`, `getPerformance` | 4.0 |
+| Custom Keyboard Widget, `Player.seek`, `getDeviceInfo().uuid` | 4.2 |
+| `LIST_VIEW`, `valueToBuffer` / `bufferToValue`, CBOR, `getRandomValues`, `getDataDiskInfo` | 5.0 |
 
-Check the device list before promising a model supports a feature: https://docs.zepp.com/docs/reference/related-resources/device-list/
+Compare API_LEVEL as two integers, not a float: `4.10` is greater than `4.4`. `minVersion` is the install floor; `compatible` and `target` are build metadata.
+
+Current tiers: Bip 6, Active 2 (round and square), and Balance 2 are API_LEVEL 4.2; Cheetah 2 is 4.3; Balance 3, Balance Ultra, and Bip Max are 4.4. They all ship Zepp OS 5.0 firmware. Targeting 3.6 still runs on all of them. Check the device list before promising a model supports a feature: https://docs.zepp.com/docs/reference/related-resources/device-list/
+
+Full feature floors and the current device matrix: `references/api-levels-and-devices.md`.
 
 ## Scaffold and run
 
@@ -62,7 +67,7 @@ zeus bridge                # Developer Bridge mode
 zeus status                # login/simulator state
 ```
 
-Install on a watch: Zepp app → Profile → Bound Devices → Developer Mode → scan the `zeus preview` QR code. Device logs appear in the Zepp app's developer mode; simulator logs appear in its Console panel.
+Install on a watch: Zepp app → Profile → Bound Devices → Developer Mode → scan the `zeus preview` QR code. Enable developer mode by going to Profile → Settings → About and tapping the Zepp icon seven times. The Mini Program icon opens device and Side Service logs; the same screen has a screenshot button and Device information (API_LEVEL). Settings App logs are not available on real hardware. Simulator logs appear in its Console panel.
 
 ## Simulator
 
@@ -77,11 +82,24 @@ Install on a watch: Zepp app → Profile → Bound Devices → Developer Mode �
   The setup script configures the tun/tap virtual network card and needs root.
 - In the simulator, open **Device Simulator**, download the device model you need (for example Bip 6, 390 × 450), select it, and open the device window.
 - From the project root, run `zeus dev`. It prompts for the simulator host (default `127.0.0.1`) and connects, rebuilding on save.
+- `zeus dev -t "Amazfit Bip 6"` selects the preview device non-interactively. Without `-t`, the CLI shows an arrow-key device list.
+- For a persistent background dev session, run it under `script` and keep stdin open. A plain pipe that closes kills the session: `{ printf '127.0.0.1\n'; sleep 100000; } | script -qec 'zeus dev -t "Amazfit Bip 6"' /dev/null`.
 - `zeus status` shows login, simulator connection, host, and port.
 - On Ubuntu 24.04 the `.deb` declares `libgtk-3-0` and `libatspi2.0-0`, while the installed packages are `libgtk-3-0t64` and `libatspi2.0-0t64`. Those provide the old names, so `sudo apt install ./simulator_*.deb` normally resolves them.
+- If Electron aborts with "The SUID sandbox helper binary was found, but is not configured correctly", the package's postinst leaves `chrome-sandbox` at 777. Fix it with `sudo chmod 4755 /opt/simulator/chrome-sandbox` (owned by root), or launch with `--no-sandbox` for local use.
+- Run `setup_for_linux.sh` from its own directory. It checks `qemu_linux/qemu-system-arm` relative to the current directory, so running the absolute path from a project folder makes the `ldd` check fail. Use `cd /opt/simulator/resources/firmware && sudo ./setup_for_linux.sh`.
+- On Ubuntu 24.04, qemu needs `libaio.so.1`, while `libaio1t64` provides only `libaio.so.1t64`. If `ldd /opt/simulator/resources/firmware/qemu_linux/qemu-system-arm | grep 'not found'` reports `libaio.so.1`, create a compatibility link: `sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1 && sudo ldconfig`. The setup script's old apt package names may not resolve on 24.04; only missing shared libraries matter.
 - Simulator logs are in the simulator's Console panel; real-watch logs are in the Zepp app's Developer Mode.
 
 Templates can be JavaScript or TypeScript. For TypeScript `@zos/*` typings, add `@zeppos/device-types` as a dev dependency (the official samples do).
+
+## Libraries and tools
+
+- `@zeppos/zml`: messaging, `httpRequest`, file pipeline, and settings sync. Pin a release that compiles with the bundled qjsc; ZML 0.0.50 does not on zeus-cli 1.10.3. See `references/troubleshooting.md`.
+- `@zeppos/device-types`: TypeScript declarations for the `@zos/*` modules.
+- Official community packages: `visual-logger` (on-screen logs), `autogui` (UI prototyping), `easy-ble` (BLE central wrapper), `easy-draw` (lines and maps), `easy-storage` (storage and TSDB), `zeppos-fx` (widget animations).
+- Official samples: https://github.com/zepp-health/zeppos-samples
+- Community index: https://github.com/zepp-health/awesome-zeppos
 
 ## Project layout
 
@@ -381,13 +399,18 @@ Full checklist, asset rules, and unknowns: `references/distribution.md`.
 - **Do not draw outside `build()`** or keep widget references across page destruction.
 - **Do not expect the page to survive navigation.** `push` destroys the previous page.
 - **Do not hardcode screen coordinates** for one watch; use `px()`, per-shape layouts, and `getDeviceInfo()`.
-- **App Service limits:** single execution ≤ 600 ms, no `setTimeout`/`@zos/ui`/high-power sensors there, one continuous service at a time.
+- **App Service limits:** single execution ≤ 600 ms, no `setTimeout`/`@zos/ui`/high-power sensors there, one continuous service at a time. Use `createSysTimer` (4.0) or an alarm / notification to drive background work.
+- **`@zeppos/zml` 0.0.50 does not compile with zeus-cli 1.10.3.** The bundled qjsc is QuickJS 2020, and ZML 0.0.50 uses a class field named `set`, which qjsc reports as `SyntaxError: invalid property name`. The Zeus esbuild step skips `node_modules`, so it is never lowered. Pin `@zeppos/zml@0.0.43`, or patch the dependency. See `references/troubleshooting.md`.
+- **The Settings App is not styled by default.** `Section` title and description are plain text, and descriptions render after their children. `TextInput` needs a `subStyle` with border, height, and width to show a field. `Link({ source })` needs a child label. Build cards with `View` and CSS-like styles. See `references/settings-app.md`.
+- **`showToast` is in `@zos/interaction`, not `@zos/ui`.** It takes `content`. `createModal` takes `content`, `autoHide`, and an `onClick` that receives `{ type }`. `queryPermission` returns an array, not a boolean; check `status[0] === 2`.
+- **Watch text sizes are device pixels.** A 15 px label is tiny on a 390 x 450 watch. Use roughly 22 to 30 px for body text and 30 to 40 px for titles, and check on the real device.
+- **API_LEVEL is not a float.** Compare `4.10` and `4.4` as integers (`4.10 > 4.4`). `minVersion` is the install floor.
 - **Do not design a camera or photo-upload flow inside the Mini Program.** The Settings App has no camera, photo library, or file picker, and the Side Service cannot read either. Use text paste, generation from structured input, or a hosted page opened with `Link`.
 - **Do not expect a separate companion phone app.** The phone side is the Settings App inside the Zepp app, with a fixed component set.
 - **Do not ship scaffold IDs.** `appId` must match the console app, and `vender` is the developer name, not `zepp`.
 - **The app icon can live in the shape asset folder.** Zeus 1.9.3 resolves `app.icon` under `assets/<target>.<st>/icon.png` (for example `assets/default.s/icon.png`), not the project root. A missing shape-folder icon fails the build with "The icon in app.json is empty or the image does not exist". Keep the source icon at the root and have the asset script copy it into the shape folder.
 - **`zeus build` embeds intermediate products.** The `.zab` can be about 9 MB because of `.ip-package`. Run `zeus prune --ip` for a device-specific package, which is usually around 1 MB.
-- **Do not rely on `this.state` set in `onInit` surviving into `build()`.** Some firmware calls `build()` with the page's initial state still `null`, which shows "cannot read property ... of null" or a black screen. Rebuild or re-read the state at the top of `build()` if it is `null`.
+- **Do not use `this.state` for page data.** The framework owns the `state` property. Assigning a new object to `this.state` in `onInit` can silently fail, leaving it `null` in `build()` ("cannot read property ... of null" or a black screen). Use a normal property such as `this.model`, or mutate fields on the initial state object. A guard in `build()` is only a fallback.
 - **Keep widget options native-friendly.** Round `px()` values to integers, do not pass `undefined` handlers (`click_down`, `move`, `click_up`), and avoid empty text or zero `char_space` until tested. The native bridge can reject the whole page.
 - **Image `src` is relative to the flattened asset root.** `assets/default.s/khmer/bg.png` is referenced as `src: 'khmer/bg.png'`, not `assets/khmer/bg.png`.
 - **Page errors are silent.** Wrap `build()` in `try/catch` while developing and draw a full-screen `FILL_RECT` plus a `TEXT` with `e.message` and a stage label. A black screen otherwise gives no clue.
@@ -403,13 +426,17 @@ Read only what the task needs:
 
 | File | Contents |
 |---|---|
-| `references/app-json.md` | Full `app.json` schema: app, runtime, targets, module, permissions, i18n, watchface fields |
-| `references/device-app.md` | Lifecycle, widgets, events, router, flex layout, screen adaptation, storage, fs, timers, sensors, app services, system events, recorder |
+| `references/app-json.md` | Full `app.json` schema: app, runtime, targets, module, permissions, widgets, `data-widget`, i18n, watchface fields |
+| `references/api-levels-and-devices.md` | API_LEVEL rules, feature floors through 5.0, current device matrix, screen shapes, choosing a floor |
+| `references/device-app.md` | Lifecycle, widgets, events, router, flex layout, screen adaptation, storage, fs, timers, sensors, App Service, System Events, Recorder |
+| `references/device-api-map.md` | Module index: display, page scroll, interaction, app/permissions, storage variants, fs, serialization, BLE central, crypto, alarms |
 | `references/side-service.md` | ZML vs raw messaging, `fetch`, `settingsStorage`, `TransferFile`, `downloadFile`, `imageConvert` |
 | `references/communication.md` | Device↔side message patterns, MessageBuilder, binary/JSON handling, connection lifecycle |
-| `references/recipes.md` | End-to-end voice-note flow, phone-side input without a camera, permissions, debugging, deployment, known doc inconsistencies |
-| `references/settings-app.md` | Settings App registration, components, capabilities and limits, phone-to-watch configuration pattern |
-| `references/distribution.md` | ZAB packaging, console listing fields and assets, review, Developer Mode vs public install, watchface submission |
+| `references/settings-app.md` | Settings App registration, renderer behavior, component props, card layout, capabilities and limits, phone-to-watch pattern |
+| `references/extensions.md` | SecondaryWidget and Shortcut Cards, Custom Keyboard Widget (4.2), Workout Extension (3.6), `data-widget` config |
+| `references/recipes.md` | End-to-end voice-note flow, phone-side input without a camera, permissions, cross-page data, grouped widgets, debugging, deployment, known doc inconsistencies |
+| `references/troubleshooting.md` | Build errors (including the qjsc / ZML 0.0.50 failure), preview/install problems, runtime black screens, simulator Linux fixes, logs, Opus conversion |
+| `references/distribution.md` | ZAB packaging, console listing fields and icon sizes, paid apps, testing, review, Developer Mode vs public install, watchface submission |
 | `references/watchfaces.md` | Watchface app.json, drawing with `hmUI`, sensor/time data sources, build/submit |
 
 Docs index for anything not covered: https://docs.zepp.com/docs/intro/

@@ -7,14 +7,17 @@ The goal is a skill that helps Claude write code that actually runs on a Zepp OS
 ## What it covers
 
 - **Mental model** — Device App / Side Service / Settings App, and why the watch cannot make HTTP requests.
-- **API_LEVEL** — targeting the compatibility contract instead of watch models, with feature floors.
+- **API_LEVEL** — targeting the compatibility contract instead of watch models, with feature floors through 5.0 and the current device matrix.
 - **Zeus CLI** — `create`, `dev`, `preview`, `build`, `bridge`, real-device install.
 - **Project structure** — pages, layouts, `assets/<target>.<shape>/`, side service, settings, i18n.
-- **`app.json`** — full schema: app, runtime, permissions, targets, modules, watchface fields.
-- **Device APIs** — App/Page lifecycle, router, widgets, events, flex layout, screen adaptation, local storage, file system, timers, sensors, App Service, System Events, Recorder.
+- **`app.json`** — full schema: app, runtime, permissions, targets, modules, widgets, `data-widget`, watchface fields.
+- **Device APIs** — App/Page lifecycle, router, page scroll, widgets, events, flex layout, screen adaptation, display, interaction, storage variants, file system, timers, sensors, App Service, System Events, Recorder, BLE central, crypto.
 - **Side Service** — ZML and raw messaging, `fetch`, `settingsStorage`, `downloadFile`, `image.convert`, `TransferFile`.
 - **Communication** — request/response vs one-way messages, ZML `BasePage`/`BaseSideService`, MessageBuilder, binary/JSON handling.
-- **Recipes** — a complete record → transfer → transcribe flow, permissions, debugging, deployment.
+- **Settings App** — component props, renderer behavior, card layouts, phone-to-watch configuration.
+- **Extensions** — SecondaryWidget, Shortcut Cards, Custom Keyboard Widget, Workout Extension.
+- **Recipes** — a complete record → transfer → transcribe flow, permissions, cross-page data, grouped widgets, debugging, deployment.
+- **Troubleshooting** — build-stage errors, qjsc/ZML compatibility, preview/install problems, simulator fixes, logs, Opus conversion.
 - **Watchfaces** — manifest, `hmUI` drawing, sensor/time sources, submission.
 
 ## Install
@@ -51,10 +54,16 @@ zepp-os/
 ├── SKILL.md                    # the working guide Claude loads
 └── references/
     ├── app-json.md             # manifest schema
+    ├── api-levels-and-devices.md # API_LEVEL floors and device matrix
     ├── device-app.md           # lifecycle, widgets, storage, fs, sensors, App Service, Recorder
+    ├── device-api-map.md       # module index and the APIs not in device-app.md
     ├── side-service.md         # ZML, raw messaging, fetch, storage, downloads, TransferFile
     ├── communication.md        # watch↔phone patterns and binary handling
-    ├── recipes.md              # voice-note flow, permissions, debugging, deployment
+    ├── settings-app.md         # phone settings renderer, components, layouts
+    ├── extensions.md           # widgets, shortcut cards, custom keyboard, workout extension
+    ├── recipes.md              # voice-note flow, permissions, cross-page data, debugging
+    ├── troubleshooting.md      # build errors, qjsc/ZML, simulator, logs, audio conversion
+    ├── distribution.md         # packaging, listing, icons, paid apps, review
     └── watchfaces.md           # watchface manifest, hmUI, data sources
 ```
 
@@ -62,9 +71,9 @@ zepp-os/
 
 ## Scope and caveats
 
-- Based on the **v3+ docs** (API_LEVEL 2.0–4.4). Older v1/v2 APIs are out of scope unless noted.
-- Recommends **ZML** (`@zeppos/zml`) for messaging because it is what the current official samples use; raw BLE and MessageBuilder are documented as fallbacks.
-- Records known documentation inconsistencies (stale `designWidth` vs `dw`, broken TransferFile samples, `res.body` being a string on some models, the `event:os.helath` typo).
+- Based on the **v3+ docs** (API_LEVEL 2.0–5.0). Older v1/v2 APIs are out of scope unless noted.
+- Recommends **ZML** (`@zeppos/zml`) for messaging because it is what the current official samples use; raw BLE and MessageBuilder are documented as fallbacks. ZML 0.0.50 does not compile on zeus-cli 1.10.3, so the troubleshooting reference pins 0.0.43 for that toolchain.
+- Records known documentation inconsistencies (stale `designWidth` vs `dw`, broken TransferFile samples, `res.body` being a string on some models, the `event:os.helath` typo) and corrected 2.0 APIs (`showToast` takes `content`, `queryPermission` returns an array, `createModal` uses `autoHide` and a `{ type }` click object).
 - Code samples are illustrative. Verify API_LEVEL and real-device behavior against your SDK and hardware.
 
 ## Contributing

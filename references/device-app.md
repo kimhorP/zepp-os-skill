@@ -6,6 +6,8 @@ Everything here runs in the Mini Program on the watch. Source pages:
 - Router: https://docs.zepp.com/docs/guides/framework/device/router/
 - UI reference: https://docs.zepp.com/docs/reference/device-app-api/newAPI/ui/createWidget/
 
+The full module index, including display, page scroll, interaction, app/permissions, storage variants, and crypto, is in `device-api-map.md`. This file covers the lifecycle, common UI, screen adaptation, storage, fs, timers, sensors, App Service, System Events, and Recorder.
+
 ## App entry (`app.js`)
 
 ```js
@@ -59,20 +61,24 @@ SecondaryWidget and Shortcut Cards extend this lifecycle with `onResume` / `onPa
 
 ### State at build time
 
-`this.state` is ordinary page state, but it is not guaranteed to be set when `build()` runs on every firmware. A page whose `onInit` assigns `this.state` can still enter `build()` with the initial `null`, producing "cannot read property ... of null" or a black screen.
+The framework owns the `state` property. Treat `state` as the initial data object. Assigning a new object to `this.state` in `onInit` can silently fail on some firmware, leaving it `null` in `build()`, which produces "cannot read property ... of null" or a black screen.
 
-Guard at the top of `build()`:
+Keep runtime page data on a normal page property instead:
 
 ```js
-build() {
-  if (!this.state) {
-    this.state = makeState(readParamsFromGlobalDataOrToday())
+Page({
+  model: null,
+  onInit(params) {
+    this.model = makeState(params)
+  },
+  build() {
+    if (!this.model) this.model = makeState(fallback())
+    // create widgets
   }
-  // create widgets
-}
+})
 ```
 
-While developing, wrap the widget creation in `try/catch` and draw a full-screen `FILL_RECT` plus a `TEXT` containing `e.message` and a stage label. The watch otherwise shows only a black page.
+Do not rely on `this.state` for data that `build()` must read.
 
 Widget options are passed through a native bridge. Use integers (round the result of `px()`), omit undefined event handlers such as `click_down`, `move`, and `click_up`, and avoid empty text or zero `char_space` until tested. A rejected option can abort the whole page build.
 
@@ -124,7 +130,7 @@ text.setProperty(hmUI.prop.VISIBLE, false)
 - Coordinates are absolute from the screen origin; `x`, `y`, `w`, `h` are required for most widgets.
 - `setProperty(prop, value)` updates a live widget. Constants live under `hmUI.prop` (e.g. `VISIBLE`, `TEXT`, `UPDATE_DATA`, `DELETE_ITEM`). `getProperty` reads.
 - `deleteWidget(widget)` removes a widget. `hmUI.redraw()` forces a redraw.
-- `hmUI.showToast({ text })` shows a short message.
+- Toasts are not in `@zos/ui`. Use `import { showToast } from '@zos/interaction'` and `showToast({ content: 'Saved' })`.
 
 ### Widget events
 
@@ -159,6 +165,10 @@ hmUI.createWidget(hmUI.widget.BUTTON, {
 Per-widget property lists: https://docs.zepp.com/docs/reference/device-app-api/newAPI/ui/widget/TEXT/
 
 TEXT notable properties: `text` or `text_i18n` (not both), `color`, `text_size`, `font`, `line_space`, `char_space`, `align_h`, `align_v`, `text_style` (`ELLIPSIS`, `NONE`, `WRAP`).
+
+QRCODE props: `content`, `x`, `y`, `w`, `h`, and optional `bg_x`, `bg_y`, `bg_w`, `bg_h`, `bg_radius` (2.1+). The widget draws its own white background; do not add a separate white rectangle. The QR needs a quiet zone, so make `bg_*` larger than the code area.
+
+LIST_VIEW (5.0) is a list of GROUP items. Create each item with `listView.createWidget(widget.GROUP, ...)`, add child widgets with `item.createWidget(...)`, then call `listView.init()`. The item `x` is forced to `0`. Use it for rows with buttons or switches. SCROLL_LIST remains the template-based list for text and image rows.
 
 ### Flex layout (API_LEVEL 4.0+)
 
@@ -208,6 +218,8 @@ export const LAYOUT = {
 - Wrap design values in `px()` from `@zos/utils`; it scales from `designWidth` to the real screen.
 - Values from `getDeviceInfo()` are already device pixels — do **not** wrap them.
 - Defaults when `designWidth` is omitted: 480 round, 390 square, 194 band.
+- Square screens reserve a **64 px status bar** at the top. Content drawn at `y: 0` sits under it. Use `setStatusBarVisible(false)` if the design needs the full area, or `updateStatusBarTitle(text)` to change its label.
+- For RTL locales, `getRtlLayout()` reads the current direction and `relayoutRtl()` flips widget positions.
 - Images in `assets/<target>.<st>/` scale automatically by `designWidth`.
 - Special case Bip Max: see the docs page; it needs `_pikeCompatibled: 1`, `sr: "w432"`, `dw: 432`, and matching `w432-s` / `w450-s` resources.
 
@@ -238,6 +250,7 @@ storage.clear()
 - Synchronous key-value storage; cleared when the Mini Program is uninstalled.
 - One instance caches loaded data in memory.
 - `ShareLocalStorage` (also `@zos/storage`, permission `device:os.local_storage`) shares JSON across apps. Consumer side uses `LocalStorage` from `@zos/share-storage` with the provider's appId and the same file path.
+- `SessionStorage` is scoped to the current app session and is useful for passing data between pages. `TypedStorage` stores primitive values (bool, int, int64, double, string) backed by system properties. `ShareTypedStorage` shares those primitives across apps.
 
 ## File system
 
@@ -397,16 +410,22 @@ const label = getText('record')
 ## Interaction helpers
 
 ```js
-import { createModal, showToast } from '@zos/interaction'
+import { createModal, showToast, MODAL_CONFIRM } from '@zos/interaction'
 
-createModal({
-  title: 'Delete note?',
-  content: 'This cannot be undone.',
-  autoCancel: false,
-  onClick: (index) => { /* index 0 = cancel, 1 = confirm */ }
+const modal = createModal({
+  content: 'Delete this note?',
+  autoHide: false,
+  onClick: (key) => {
+    modal.show(false)
+    if (key.type === MODAL_CONFIRM) deleteNote()
+  }
 })
 
-showToast({ text: 'Saved' })
+showToast({ content: 'Saved' })
 ```
 
-Check the interaction reference for the exact option names in your SDK version: https://docs.zepp.com/docs/reference/device-app-api/newAPI/interaction/createModal/
+- `createModal` uses `content` for the main text, optional `title` / `subtitle` / `text` (3.6+), and `autoHide` (not `autoCancel`). `onClick` receives `{ type }`, compared with `MODAL_CONFIRM` / `MODAL_CANCEL`.
+- `showToast` uses `content` (not `text`).
+- Physical input: `onKey` / `offKey`, `onGesture` / `offGesture`, `onDigitalCrown` / `offDigitalCrown`, and `onWristMotion`. Unregister callbacks in `onDestroy`.
+
+Reference: https://docs.zepp.com/docs/reference/device-app-api/newAPI/interaction/createModal/
